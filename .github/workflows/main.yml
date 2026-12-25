@@ -88,7 +88,7 @@ jobs:
       - name: Check the game code
         run: |
           ./godot --headless --path BunkerRun --import || true
-          for f in items.gd build.gd body.gd sfx.gd interact.gd bunker.gd tests.gd main.gd; do
+          for f in items.gd weapons.gd scope.gd build.gd body.gd sfx.gd interact.gd bunker.gd tests.gd main.gd; do
             ./godot --headless --path BunkerRun --check-only --script res://$f 2>&1 | tee check.log
             if grep -q "SCRIPT ERROR\|Parse Error" check.log; then exit 1; fi
           done

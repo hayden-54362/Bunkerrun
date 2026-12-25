@@ -3,6 +3,7 @@ extends Node
 # Automatic test-play, run with: godot --headless --path BunkerRun -- --smoke
 
 const Items = preload("res://items.gd")
+const Weapons = preload("res://weapons.gd")
 
 var main
 var failures = []
@@ -34,6 +35,7 @@ func run(game):
 	main = game
 	await wait(20)
 	await bunker_tests()
+	await weapon_tests()
 	await raid_tests()
 	if failures.is_empty():
 		print("SMOKE OK")
@@ -108,7 +110,118 @@ func bunker_tests():
 
 	# Armory stock sits on its racks, not on the floor
 	var racked = main.drops.filter(func(d): return Items.DATA[d.item.id].type == "gun" and d.node.global_position.y > 0.8)
-	check(racked.size() == 7, "seven guns on the rack (%d)" % racked.size())
+	check(racked.size() == 9, "nine guns on the rack (%d)" % racked.size())
+
+
+func guns_to_fire():
+	return Items.DATA.keys().filter(func(id): return Items.DATA[id].type == "gun")
+
+
+func grip_at(point):
+	main.left.global_position = point
+	main._left_pressed(main.GRIP)
+
+
+func release():
+	main._left_released(main.GRIP)
+
+
+func weapon_tests():
+	var guns = Items.DATA.keys().filter(func(id): return Items.DATA[id].type == "gun")
+	check(guns.size() == 9 and guns.all(func(id): return Weapons.FITS.has(id)), "every gun has attachment rules")
+
+	main.right.position = Vector3(0, 1.2, -0.3)
+	main.camera.position = Vector3(0, 1.7, 0.2)
+	main.left.position = Vector3(-0.5, 1.0, 0)
+	main._empty_hand()
+	main.profile.guns[0] = Items.make("ranger")
+	main._refresh_gun()
+	await wait(3)
+
+	# Fitting by hand, compatibility and one part per slot
+	for att in ["reddot", "holo"]:
+		main._hold(Items.make(att))
+		main.left.global_position = main.right.global_position + Vector3(0, 0.05, -0.1)
+		main.hand_velocity = Vector3.ZERO
+		release()
+	var g = main.profile.guns[0]
+	check(g.att == ["holo"] and main.held != null and main.held.id == "reddot", "new optic swaps the old one into your hand")
+	main._empty_hand()
+	main.profile.guns[0] = Items.make("p9")
+	main._refresh_gun()
+	main._hold(Items.make("drum"))
+	main.left.global_position = main.right.global_position
+	release()
+	check(main.profile.guns[0].att.is_empty(), "drum mag is refused by the pistol")
+	main._empty_hand()
+
+	# Drum capacity, and spare rounds are returned when it comes off
+	g = Items.make("ranger")
+	Weapons.fit(g, "drum")
+	check(Items.capacity(g) == 75, "drum holds 75")
+	g.ammo = 75
+	var spare = main.profile.reserve
+	Weapons.fit(g, "extmag")
+	main._trim_ammo(g)
+	check(g.ammo == 45 and main.profile.reserve == spare + 30, "extra rounds return to spare")
+
+	# Workbench removal
+	g = Items.make("ranger")
+	g.att = ["suppressor", "reddot"]
+	main.profile.guns[0] = g
+	main._refresh_gun()
+	main.right.global_position = main.bunker.workbench
+	await wait(3)
+	check(main.bunker.weapon_card.text.contains("Ranger"), "workbench shows weapon stats")
+	grip_at(main.gun_holder.to_global(Weapons.mount("ranger", "suppressor")))
+	check(g.att == ["reddot"] and main.held != null and main.held.id == "suppressor", "workbench pulls off the suppressor")
+	main._empty_hand()
+
+	# Two-handed hold
+	main.right.position = Vector3(0, 1.2, -0.3)
+	await wait(3)
+	grip_at(main._fore_point(g))
+	check(main.support, "left hand can steady the gun")
+	main.left.global_position += Vector3(0.12, 0, 0)
+	await wait(3)
+	check(-main.gun_holder.global_transform.basis.z.x > 0.1, "support hand steers the aim")
+	check(Weapons.recoil(g, true) < Weapons.recoil(g, false) and Weapons.spread(g, true) < Weapons.spread(g, false), "two hands cut recoil and spread")
+	release()
+	await wait(3)
+	check(not main.support and abs(main.gun_holder.global_transform.basis.z.x) < 0.05, "letting go returns one-handed aim")
+
+	# Recoil rises with a shot and settles again
+	main.cooldown = 0.0
+	main._fire()
+	check(main.kick > 0.0, "shot kicks the gun")
+	await seconds(0.8)
+	check(main.kick < 0.005, "recoil settles")
+
+	# Scope only draws while your eye is at it
+	main.profile.guns[0] = Items.make("longshot")
+	main._refresh_gun()
+	await seconds(0.1)
+	main.camera.global_position = main.scope.lens.global_position + Vector3(0, 0, 0.1)
+	await seconds(0.1)
+	check(main.scope.view.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "scope is live at the eye")
+	main.camera.global_position += Vector3(0, 0, 1.0)
+	await seconds(0.1)
+	check(main.scope.view.render_target_update_mode == SubViewport.UPDATE_DISABLED, "scope sleeps away from the eye")
+
+	# Inspect
+	main.camera.global_position = main.right.global_position + Vector3(0, 0.1, 0.2)
+	await wait(3)
+	check(main.inspect.text.contains("Longshot"), "gun held to face shows its details")
+
+	# Every legal gun and part combination builds
+	for id in guns:
+		for att in Weapons.FITS[id]:
+			main.profile.guns[0] = Items.make(id)
+			Weapons.fit(main.profile.guns[0], att)
+			main._refresh_gun()
+		await wait(1)
+	main.profile = main._fresh_profile()
+	main._refresh_gun()
 
 
 func raid_tests():
@@ -132,7 +245,7 @@ func raid_tests():
 		main._flip_nvg()
 		await wait(40)
 		main._flip_nvg()
-		for id in ["p9", "wasp", "ranger", "hammer", "breacher", "longshot", "lmg"]:
+		for id in guns_to_fire():
 			main.profile.guns[0] = Items.make(id)
 			main._refresh_gun()
 			main.cooldown = 0.0

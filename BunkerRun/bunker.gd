@@ -5,6 +5,7 @@ extends Node3D
 const Items = preload("res://items.gd")
 const B = preload("res://build.gd")
 const Sfx = preload("res://sfx.gd")
+const Weapons = preload("res://weapons.gd")
 const HEIGHT = 3.2
 const DOOR_TOP = 2.4
 const TIPS = [
@@ -23,6 +24,8 @@ var concrete
 var steel
 var wood
 
+var workbench = Vector3.ZERO
+var weapon_card: Label3D
 var lamps = []
 var flicker: OmniLight3D
 var fans = []
@@ -200,16 +203,16 @@ func _armory():
 		B.solid(self, Vector3(0.45, 0.05, 8.4), Vector3(-12.6, y, -0.3), steel)
 	for z in [-4.4, -2.2, 0.0, 2.2, 3.8]:
 		B.box(self, Vector3(0.06, 1.7, 0.06), Vector3(-12.8, 0.95, z), steel)
-	var spare = ["p9", "wasp", "ranger", "hammer", "breacher", "longshot", "lmg"]
+	var spare = ["p9", "stinger", "wasp", "ranger", "hammer", "kestrel", "breacher", "longshot", "lmg"]
 	for i in spare.size():
-		main._drop(Items.make(spare[i]), Vector3(-12.55, 1.0 if i < 4 else 1.6, -3.3 + (i % 4) * 2.0))
+		main._drop(Items.make(spare[i]), Vector3(-12.55, 1.0 if i < 5 else 1.6, -3.9 + (i % 5) * 1.9))
 	_sign("WEAPON RACK", Vector3(-12.8, 2.3, -0.3), PI / 2)
 
 	# Attachment and supply bench
 	B.solid(self, Vector3(6.0, 0.9, 0.8), Vector3(-8.8, 0.45, 4.45), wood)
-	var kit = ["reddot", "suppressor", "laser", "foregrip", "extmag", "light", "bandage", "nar", "ammo", "ammo", "water", "beans"]
+	var kit = ["reddot", "holo", "scope", "suppressor", "brake", "foregrip", "anglegrip", "laser", "light", "extmag", "drum", "bandage", "nar", "ammo", "ammo", "water", "beans"]
 	for i in kit.size():
-		main._drop(Items.make(kit[i]), Vector3(-11.55 + i * 0.5, 1.2, 4.3))
+		main._drop(Items.make(kit[i]), Vector3(-11.6 + i * 0.34, 1.2, 4.3))
 	B.box(self, Vector3(5.6, 1.0, 0.04), Vector3(-8.8, 1.7, 4.83), wood)
 	for i in 9:
 		B.box(self, Vector3(0.06, 0.25 + (i % 3) * 0.12, 0.04), Vector3(-11.2 + i * 0.6, 1.75, 4.79), steel, Vector3(0, 0, (i % 4) * 0.5 - 0.7))
@@ -259,10 +262,10 @@ func _repair_table(pos):
 	var mat = B.mat(Color(0.12, 0.2, 0.14), 1.0, 0.0, true)
 	B.box(self, Vector3(1.2, 0.01, 0.6), pos + Vector3(-0.1, 0.856, 0), mat)
 	var dark = B.mat(Color(0.09, 0.09, 0.1), 0.35, 0.8)
-	B.box(self, Vector3(0.45, 0.04, 0.07), pos + Vector3(-0.3, 0.88, -0.1), dark, Vector3(0, 0.3, 0))
-	B.tube(self, 0.012, 0.4, pos + Vector3(-0.2, 0.875, 0.15), dark, Vector3(0, 0.2, PI / 2))
-	for i in 7:
-		B.tube(self, 0.008, 0.05, pos + Vector3(0.1 + i * 0.035, 0.875, 0.2), B.mat(Color(0.75, 0.6, 0.25), 0.3, 0.9), Vector3(PI / 2, i * 0.4, 0))
+	# Weapon customisation station: stats show while your gun is over the mat
+	workbench = pos + Vector3(-0.1, 1.05, 0)
+	weapon_card = B.text(self, "", pos + Vector3(-0.1, 1.65, 0), 0.0011)
+	B.text(self, "WEAPON WORKBENCH\nHold your gun over the mat.\nLeft grip on a part pulls it off.", pos + Vector3(-0.1, 2.35, 0), 0.0009)
 	# Bench grinder that never gets switched off
 	B.box(self, Vector3(0.14, 0.14, 0.12), pos + Vector3(0.55, 0.93, -0.15), B.mat(Color(0.15, 0.3, 0.5), 0.5, 0.4))
 	var wheel = Node3D.new()
@@ -307,6 +310,10 @@ func _make_sarge(pos):
 		B.box(sarge_head, Vector3(0.025, 0.02, 0.01), Vector3(x, 0.02, 0.118), dark)
 	B.box(sarge_head, Vector3(0.11, 0.03, 0.02), Vector3(0, -0.055, 0.11), B.mat(Color(0.3, 0.2, 0.12)))
 	sarge_label = B.text(root, "", Vector3(0, 2.1, 0), 0.0012)
+
+
+func show_weapon(gun):
+	weapon_card.text = "" if gun == null else Weapons.card(gun)
 
 
 # ---------- living quarters ----------

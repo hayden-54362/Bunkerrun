@@ -3,6 +3,10 @@ BUNKER RUN - Meta Quest starter (untested)
 CONTROLS
 Left stick move, right stick snap turn
 Right trigger shoot, B swap guns, A drop magazine
+Two hands: grip the front of a long gun with your left hand to steady it
+Attach: let go of a part on the gun. Remove: at the armory workbench, grip the part
+Inspect: bring the gun close to your face
+Scope: put your eye to the back of it
 Reload: grip left hand at your left hip, bring the mag to the gun, then grip behind the gun and pull back
 Shotgun: shells one at a time from hip, pump (grip and pull back) after each shot
 Bolt rifle: work the bolt (grip and pull back) after each shot

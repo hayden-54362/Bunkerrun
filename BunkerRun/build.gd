@@ -168,13 +168,35 @@ static func gun(parent, id, data, attachments, mag_in):
 	if long > 0.45:
 		box(root, Vector3(0.04, 0.085, 0.18), Vector3(0, -0.015, 0.19), furniture)
 		box(root, Vector3(0.055, 0.05, long * 0.3), Vector3(0, -0.005, -long * 0.55), furniture)
-	if mag_in and data.reload == "mag":
+	if mag_in and data.reload == "mag" and "drum" in attachments:
+		tube(root, 0.065, 0.055, Vector3(0, -0.11, -0.09), steel, Vector3(0, 0, PI / 2))
+		box(root, Vector3(0.03, 0.05, 0.05), Vector3(0, -0.05, -0.09), steel)
+	elif mag_in and data.reload == "mag":
 		var tall = 0.2 if "extmag" in attachments else 0.13
 		box(root, Vector3(0.03, tall, 0.05), Vector3(0, -0.03 - tall / 2, -0.09), steel, Vector3(0.15, 0, 0))
 	if id == "breacher":
 		tube(root, 0.018, long * 0.5, Vector3(0, -0.025, -long * 0.65), steel, across)
-	if id == "longshot":
-		tube(root, 0.028, 0.22, Vector3(0, 0.075, -0.08), steel, across)
+	if id == "kestrel":
+		box(root, Vector3(0.05, 0.035, long * 0.35), Vector3(0, -0.02, -long * 0.45), furniture)
+	if "scope" in attachments:
+		tube(root, 0.032, 0.2, Vector3(0, 0.08, -0.09), steel, across)
+		for z in [-0.14, -0.04]:
+			box(root, Vector3(0.012, 0.03, 0.02), Vector3(0, 0.045, z), steel)
+	if "holo" in attachments:
+		for x in [-0.026, 0.026]:
+			box(root, Vector3(0.005, 0.045, 0.03), Vector3(x, 0.062, -0.1), steel)
+		box(root, Vector3(0.057, 0.005, 0.03), Vector3(0, 0.087, -0.1), steel)
+		var halo = TorusMesh.new()
+		halo.inner_radius = 0.007
+		halo.outer_radius = 0.0085
+		mesh(root, halo, Vector3(0, 0.063, -0.1), mat(Color(1, 0.35, 0.05), 0.5, 0, false, 4.0), across)
+		box(root, Vector3(0.0022, 0.0022, 0.0022), Vector3(0, 0.063, -0.1), mat(Color(1, 0.35, 0.05), 0.5, 0, false, 4.0))
+	if "brake" in attachments:
+		tube(root, 0.022, 0.07, Vector3(0, 0.012, -long - 0.02), steel, across)
+		for x in [-0.022, 0.022]:
+			box(root, Vector3(0.006, 0.012, 0.04), Vector3(x, 0.012, -long - 0.02), mat(Color(0.5, 0.45, 0.35), 0.3, 0.9))
+	if "anglegrip" in attachments:
+		box(root, Vector3(0.028, 0.035, 0.11), Vector3(0, -0.058, -long * 0.5), furniture, Vector3(0.35, 0, 0))
 	if id == "lmg":
 		box(root, Vector3(0.1, 0.11, 0.12), Vector3(0.02, -0.09, -0.12), mat(Color(0.2, 0.25, 0.12)))
 	if "suppressor" in attachments:

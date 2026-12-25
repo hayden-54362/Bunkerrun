@@ -7,6 +7,8 @@ const Bunker = preload("res://bunker.gd")
 const Interact = preload("res://interact.gd")
 const Sfx = preload("res://sfx.gd")
 const Tests = preload("res://tests.gd")
+const Weapons = preload("res://weapons.gd")
+const Scope = preload("res://scope.gd")
 const DEEP = Vector3(0, 0, -80)  # how far back the bunker sits
 const SAVE = "user://profile.save"
 const TRIGGER = "trigger_click"
@@ -61,6 +63,10 @@ var power = true         # bunker breaker
 var hand_velocity = Vector3.ZERO
 var hand_last = Vector3.ZERO
 var hovering = false
+var support = false      # left hand steadying the gun
+var kick = 0.0           # current recoil
+var scope: Node3D
+var inspect: Label3D
 
 
 func _ready():
@@ -137,6 +143,8 @@ func _build_player():
 	add_child(body)
 	gun_holder = Node3D.new()
 	right.add_child(gun_holder)
+	inspect = B.text(right, "", Vector3(0, 0.2, -0.1), 0.00045)
+	inspect.no_depth_test = true
 
 	hud = B.text(left, "", Vector3(0, 0.1, 0.06), 0.0006)
 	hud.no_depth_test = true
@@ -199,9 +207,15 @@ func _gun():
 func _refresh_gun():
 	for c in gun_holder.get_children():
 		c.queue_free()
+	scope = null
+	support = false
 	var g = _gun()
 	if g != null:
 		B.gun(gun_holder, g.id, Items.DATA[g.id], g.att, g.mag_in)
+		if "scope" in g.att:
+			scope = Scope.new()
+			scope.position = Vector3(0, 0.08, -0.09)
+			gun_holder.add_child(scope)
 
 
 func _hold(item):
@@ -257,6 +271,9 @@ func _left_pressed(button):
 func _left_released(button):
 	if button != GRIP:
 		return
+	if support:
+		support = false
+		return
 	if interact.active != null:
 		interact.release()
 		return
@@ -298,6 +315,13 @@ func _grab():
 	if g != null and not g.ready and _near(right.to_global(Vector3(0, 0.04, 0.02)), 0.14):
 		racking = true
 		rack_start = right.to_local(left.global_position).z
+		return
+	# At the workbench a grip pulls a part off; anywhere else it steadies the gun
+	if _at_workbench() and _detach():
+		return
+	if g != null and panel == "" and Items.DATA[g.id].len > 0.3 and _near(_fore_point(g), 0.13):
+		support = true
+		left.trigger_haptic_pulse("haptic", 0.0, 0.4, 0.05, 0.0)
 		return
 	# Fresh mag or shell from the hip
 	if g != null and _near(_spot(Vector3(-0.2, -0.7, 0.05)), 0.25):
@@ -367,11 +391,17 @@ func _place_held():
 	if d.type == "att" and on_gun:
 		if item.id in g.att:
 			message = "Already fitted."
+		elif not Weapons.fits(g.id, item.id):
+			message = d.name + " does not fit the " + Items.DATA[g.id].name
 		else:
-			g.att.append(item.id)
+			var old = Weapons.fit(g, item.id)
 			_empty_hand()
+			_trim_ammo(g)
 			_refresh_gun()
 			message = d.name + " attached."
+			if old != "":
+				_hold(Items.make(old))
+				message = d.name + " on. Old part in your hand."
 			return
 	if panel != "" and is_instance_valid(panel_node) and _near(panel_node.global_position, 0.35):
 		if _store(item):
@@ -406,6 +436,66 @@ func _place_held():
 	else:
 		_drop(item, left.global_position)
 	_empty_hand()
+
+
+func _fore_point(g):
+	return gun_holder.to_global(Vector3(0, -0.02, -Items.DATA[g.id].len * 0.55))
+
+
+func _trim_ammo(g):
+	# Rounds that no longer fit go back to the spare supply
+	var extra = g.ammo - Items.capacity(g)
+	if extra > 0:
+		g.ammo -= extra
+		profile.reserve += extra
+
+
+func _at_workbench():
+	return bunker != null and right.global_position.distance_to(bunker.workbench) < 0.7
+
+
+func _detach():
+	var g = _gun()
+	if g == null:
+		return false
+	var best = ""
+	var far = 0.1
+	for att in g.att:
+		var dist = left.global_position.distance_to(gun_holder.to_global(Weapons.mount(g.id, att)))
+		if dist < far:
+			far = dist
+			best = att
+	if best == "":
+		return false
+	g.att.erase(best)
+	_trim_ammo(g)
+	_refresh_gun()
+	_hold(Items.make(best))
+	Sfx.play(self, left.global_position, "click")
+	return true
+
+
+func _aim(delta):
+	kick = lerp(kick, 0.0, min(1.0, delta * 9.0))
+	gun_holder.transform = Transform3D()
+	var g = _gun()
+	if g == null:
+		support = false
+	if support:
+		var target = left.global_position + Vector3.UP * 0.04
+		var dir = target - gun_holder.global_position
+		# Let go if the hands drift too far apart or cross over
+		if dir.length() > Items.DATA[g.id].len + 0.35 or dir.length() < 0.08:
+			support = false
+		else:
+			gun_holder.look_at(target, right.global_transform.basis.y)
+	gun_holder.rotate_object_local(Vector3.RIGHT, kick)
+	if bunker != null:
+		bunker.show_weapon(g if _at_workbench() else null)
+	# Inspect: bring the gun up near your face to check it
+	var close = g != null and not _at_workbench() and camera.global_position.distance_to(right.global_position) < 0.35
+	inspect.text = "%s\n%d/%d%s\n%s" % [Items.DATA[g.id].name, g.ammo, Items.capacity(g), "" if g.ready else "  NOT CHAMBERED",
+		", ".join(g.att.map(func(a): return Items.DATA[a].name))] if close else ""
 
 
 func _equip(slot, item):
@@ -655,12 +745,8 @@ func _fire():
 	g.ammo -= 1
 	if d.reload != "mag":
 		g.ready = false
-	var spread = d.spread
-	if "foregrip" in g.att:
-		spread *= 0.6
-	if "reddot" in g.att:
-		spread *= 0.7
-	var forward = -right.global_transform.basis.z
+	var spread = Weapons.spread(g, support)
+	var forward = -gun_holder.global_transform.basis.z
 	var muzzle = right.global_position + forward * d["len"]
 	for i in d.pellets:
 		var dir = (forward + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
@@ -675,6 +761,7 @@ func _fire():
 		for bot in bots:
 			if bot.node.global_position.distance_to(muzzle) < 30.0:
 				bot.alert = 8.0
+	kick += Weapons.recoil(g, support)
 	right.trigger_haptic_pulse("haptic", 0.0, 0.8, 0.06, 0.0)
 
 
@@ -1153,6 +1240,7 @@ func _physics_process(delta):
 		_fire()
 	_move(delta)
 	_hands(delta)
+	_aim(delta)
 	body.follow(camera, origin.global_position.y, [left, right], moving, delta)
 	if panel == "secure":
 		_place_case()
