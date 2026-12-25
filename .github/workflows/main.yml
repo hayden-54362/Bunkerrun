@@ -44,9 +44,15 @@ jobs:
           mkdir -p BunkerRun/addons
           cp -r "$(find vendors -type d -name godotopenxrvendors | head -n 1)" BunkerRun/addons/
 
+      # Keep one signing key between builds so updates install over the old app and keep the save
+      - uses: actions/cache@v4
+        with:
+          path: /home/runner/debug.keystore
+          key: bunkerrun-signing-key-v1
+
       - name: Android settings
         run: |
-          keytool -genkeypair -keystore $GODOT_ANDROID_KEYSTORE_DEBUG_PATH -alias androiddebugkey \
+          test -f $GODOT_ANDROID_KEYSTORE_DEBUG_PATH || keytool -genkeypair -keystore $GODOT_ANDROID_KEYSTORE_DEBUG_PATH -alias androiddebugkey \
             -storepass android -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug"
           mkdir -p ~/.config/godot
           cat > ~/.config/godot/editor_settings-${GODOT%.*}.tres <<SETTINGS
@@ -74,6 +80,7 @@ jobs:
           architectures/armeabi-v7a=false
           package/unique_name="com.bunkerrun.game"
           package/name="Bunker Run"
+          version/code=${{ github.run_number }}
           xr_features/xr_mode=1
           xr_features/enable_meta_plugin=true
           PRESET
@@ -81,12 +88,12 @@ jobs:
       - name: Check the game code
         run: |
           ./godot --headless --path BunkerRun --import || true
-          for f in items.gd build.gd body.gd main.gd; do
+          for f in items.gd build.gd body.gd sfx.gd interact.gd bunker.gd tests.gd main.gd; do
             ./godot --headless --path BunkerRun --check-only --script res://$f 2>&1 | tee check.log
             if grep -q "SCRIPT ERROR\|Parse Error" check.log; then exit 1; fi
           done
 
-      - name: Test-play both maps
+      - name: Test-play the bunker and both maps
         run: |
           timeout 300 ./godot --headless --xr-mode off --path BunkerRun -- --smoke 2>&1 | tee smoke.log || true
           if grep -q "SCRIPT ERROR\|Parse Error" smoke.log; then exit 1; fi
@@ -104,6 +111,7 @@ jobs:
           path: out/BunkerRun.apk
 
       - name: Make the download link
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

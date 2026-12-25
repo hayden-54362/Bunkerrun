@@ -19,4 +19,11 @@ Watch on your left wrist: health, food, water
 Meds, food, drinks and ammo tins: hold with grip, press left trigger
 Keycards: hold one and let go on the matching reader
 
+HOME BUNKER
+Hall (deploy boards), armory, living quarters, generator room, firing range
+Levers and lockers: grip the handle with your left hand and pull
+Buttons: touch with either hand (radio, target reset)
+Throw: flick your left hand as you let go of an item
+Pet the cat. Walk up to Sarge for tips.
+
 Extract at the green smoke. Dying loses everything except the secure case and money.

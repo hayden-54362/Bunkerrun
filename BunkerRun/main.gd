@@ -3,6 +3,10 @@ extends Node3D
 const Items = preload("res://items.gd")
 const B = preload("res://build.gd")
 const Body = preload("res://body.gd")
+const Bunker = preload("res://bunker.gd")
+const Interact = preload("res://interact.gd")
+const Sfx = preload("res://sfx.gd")
+const Tests = preload("res://tests.gd")
 const DEEP = Vector3(0, 0, -80)  # how far back the bunker sits
 const SAVE = "user://profile.save"
 const TRIGGER = "trigger_click"
@@ -51,6 +55,12 @@ var turned = false
 var exit_time = 0.0
 var busy = false
 var extract_pos = Vector3.ZERO
+var interact: Node3D     # levers, lockers, buttons, throwing
+var bunker: Node3D       # only set while at home
+var power = true         # bunker breaker
+var hand_velocity = Vector3.ZERO
+var hand_last = Vector3.ZERO
+var hovering = false
 
 
 func _ready():
@@ -62,7 +72,9 @@ func _ready():
 	_build_player()
 	_go("base")
 	if "--smoke" in OS.get_cmdline_user_args():
-		_smoke()
+		var tests = Tests.new()
+		add_child(tests)
+		tests.run(self)
 
 
 # ---------- saving ----------
@@ -245,6 +257,9 @@ func _left_pressed(button):
 func _left_released(button):
 	if button != GRIP:
 		return
+	if interact.active != null:
+		interact.release()
+		return
 	if racking:
 		racking = false
 		var g = _gun()
@@ -295,13 +310,31 @@ func _grab():
 			B.box(held_node, size, Vector3.ZERO, B.mat(Color(0.7, 0.55, 0.2), 0.4, 0.8))
 			message = "Bring it to the gun."
 		return
-	# Pick up from the world
+	# Levers and doors come before loose items so handles are easy to catch
+	if interact.grab(left.global_position):
+		left.trigger_haptic_pulse("haptic", 0.0, 0.5, 0.05, 0.0)
+		return
+	# Pick up the closest thing that is not behind a wall or a shut door
+	var found = _closest_drop(left.global_position)
+	if found != null:
+		drops.erase(found)
+		found.node.queue_free()
+		_hold(found.item)
+
+
+func _closest_drop(point):
+	var found = null
+	var far = 0.7
 	for d in drops:
-		if _near(d.node.global_position, 0.7):
-			drops.erase(d)
-			d.node.queue_free()
-			_hold(d.item)
-			return
+		var dist = point.distance_to(d.node.global_position)
+		if dist >= far:
+			continue
+		var hit = _ray(camera.global_position, d.node.global_position)
+		if hit and hit.collider.has_meta("cover"):
+			continue
+		far = dist
+		found = d
+	return found
 
 
 func _place_held():
@@ -366,7 +399,12 @@ func _place_held():
 			_drop(old, _spot(Vector3(0.3, -0.5, 0.5)))
 		message = "On your shoulder. Press B to swap."
 		return
-	_drop(item, left.global_position)
+	if hand_velocity.length() > Interact.THROW_SPEED:
+		var model = Node3D.new()
+		B.item_model(model, item, d)
+		interact.throw(item, model, left.global_position, hand_velocity * 1.4)
+	else:
+		_drop(item, left.global_position)
 	_empty_hand()
 
 
@@ -611,6 +649,7 @@ func _fire():
 	if g.ammo <= 0 or not g.ready:
 		message = "Click. Reload or chamber."
 		trigger_down = false
+		Sfx.play(self, right.global_position, "click")
 		return
 	cooldown = d.rate
 	g.ammo -= 1
@@ -630,6 +669,7 @@ func _fire():
 		_tracer(muzzle, end, Color(1.0, 0.8, 0.4))
 		if hit:
 			_hit(hit.collider, d.dmg)
+	Sfx.play(self, muzzle, "quiet" if "suppressor" in g.att else "shot")
 	if not ("suppressor" in g.att):
 		_flash(muzzle)
 		for bot in bots:
@@ -641,6 +681,9 @@ func _fire():
 func _hit(body, dmg):
 	if body.has_meta("map"):
 		_go(body.get_meta("map"))
+		return
+	if body.has_meta("target"):
+		bunker.hit_target(body.get_meta("target"))
 		return
 	if not body.has_meta("bot"):
 		return
@@ -818,6 +861,11 @@ func _rebuild(where):
 	fracture = false
 	boost = 0.0
 	exit_time = 0.0
+	power = true
+	bunker = null
+	interact = Interact.new()
+	interact.land = _drop
+	world.add_child(interact)
 	origin.global_transform = Transform3D()
 	_light_scene()
 	_refresh_gun()
@@ -826,7 +874,9 @@ func _rebuild(where):
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	if where == "base":
-		_build_base()
+		bunker = Bunker.new()
+		world.add_child(bunker)
+		bunker.build(self)
 	else:
 		await _build_raid(where == "dark")
 	busy = false
@@ -858,6 +908,13 @@ func _light_scene():
 	sun.light_energy = 0.04 if dark else 1.1
 	sun.light_color = Color(0.6, 0.7, 1.0) if dark else Color(1.0, 0.93, 0.8)
 	sun.shadow_enabled = false
+	if place == "base":
+		# Indoors: the lamps do the work
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color.BLACK
+		env.fog_density = 0.004
+		env.ambient_light_energy = 0.3 if power else 0.03
+		sun.light_energy = 0.0
 	if night_vision:
 		env.ambient_light_color = Color(0.6, 1.0, 0.65)
 		env.ambient_light_energy = 2.2
@@ -869,28 +926,6 @@ func _board(map, title, pos):
 	var body = B.solid(world, Vector3(1.6, 1.0, 0.1), pos, B.mat(Color(0.12, 0.2, 0.14), 0.8, 0.0, true))
 	body.set_meta("map", map)
 	B.text(body, title, Vector3(0, 0, 0.07), 0.003, false)
-
-
-func _build_base():
-	var concrete = B.mat(Color(0.4, 0.4, 0.38), 0.95, 0.0, true)
-	B.solid(world, Vector3(10, 0.2, 10), Vector3(0, -0.1, 0), concrete)
-	B.solid(world, Vector3(10, 3.5, 0.3), Vector3(0, 1.75, -5), concrete)
-	B.solid(world, Vector3(10, 3.5, 0.3), Vector3(0, 1.75, 5), concrete)
-	for x in [-5, 5]:
-		B.solid(world, Vector3(0.3, 3.5, 10), Vector3(x, 1.75, 0), concrete)
-	B.lamp(world, Vector3(0, 3.2, -2), Color(1.0, 0.8, 0.55), 9.0)
-	_board("mill", "OLD MILL\nabandoned", Vector3(-1.5, 1.6, -4.7))
-	_board("dark", "BLACKOUT\nnight raid", Vector3(1.5, 1.6, -4.7))
-	B.text(world, "Money: $%d" % profile.money, Vector3(0, 2.6, -4.7), 0.003, false)
-	# Workbench with a spare of every gun and attachment to try
-	B.solid(world, Vector3(1.0, 0.9, 5.0), Vector3(-4.2, 0.45, 0), B.mat(Color(0.35, 0.25, 0.15), 0.8, 0.0, true))
-	var spare = ["p9", "wasp", "ranger", "hammer", "breacher", "longshot", "lmg"]
-	for i in spare.size():
-		_drop(Items.make(spare[i]), Vector3(-4.0, 1.3, -2.1 + i * 0.7))
-	var kit = ["reddot", "suppressor", "laser", "foregrip", "extmag", "light", "bandage", "nar", "ammo", "water", "beans"]
-	B.solid(world, Vector3(5.0, 0.9, 0.8), Vector3(1.0, 0.45, 4.3), B.mat(Color(0.35, 0.25, 0.15), 0.8, 0.0, true))
-	for i in kit.size():
-		_drop(Items.make(kit[i]), Vector3(-1.2 + i * 0.45, 1.3, 4.3))
 
 
 func _room(x, key, color):
@@ -1056,6 +1091,25 @@ func _die():
 
 # ---------- every frame ----------
 
+func _hands(delta):
+	# Speed of the left hand relative to the play space, used for throwing
+	var speed = origin.global_transform.basis * ((left.position - hand_last) / delta)
+	hand_last = left.position
+	hand_velocity = hand_velocity.lerp(speed, 0.5)
+	interact.step(delta)
+	interact.drag(left.global_position)
+	var points = [left.global_position, right.global_position]
+	interact.touch(points)
+	# A small buzz when the left hand reaches a handle
+	var over = held == null and interact.nearest(left.global_position) != null
+	if over and not hovering:
+		left.trigger_haptic_pulse("haptic", 0.0, 0.2, 0.03, 0.0)
+	hovering = over
+	if bunker != null:
+		var petted = bunker.pet(points, delta)
+		if petted >= 0:
+			[left, right][petted].trigger_haptic_pulse("haptic", 0.0, 0.25, 0.1, 0.0)
+
 func _move(delta):
 	var stick = left.get_vector2("primary")
 	moving = false
@@ -1098,6 +1152,7 @@ func _physics_process(delta):
 	if trigger_down and g != null and Items.DATA[g.id].auto:
 		_fire()
 	_move(delta)
+	_hands(delta)
 	body.follow(camera, origin.global_position.y, [left, right], moving, delta)
 	if panel == "secure":
 		_place_case()
@@ -1131,51 +1186,3 @@ func _physics_process(delta):
 	watch_labels[0].text = "HP %d" % int(health)
 	watch_labels[1].text = "FOOD %d" % int(hunger)
 	watch_labels[2].text = "H2O %d" % int(thirst)
-
-
-# ---------- automatic test-play ----------
-
-func _wait(frames):
-	for i in frames:
-		await get_tree().physics_frame
-	while busy:
-		await get_tree().physics_frame
-
-
-func _smoke():
-	await _wait(20)
-	for map in ["mill", "dark"]:
-		_go(map)
-		await _wait(120)
-		for id in Items.DATA:
-			_drop(Items.make(id), Vector3(1, 1, -2))
-			_hold(Items.make(id))
-			_empty_hand()
-		_toggle_panel("secure")
-		for id in ["nvg", "medkit", "ranger", "vest_heavy", "bag_raid", "key_red"]:
-			_store(Items.make(id))
-		_draw_panel()
-		await _wait(20)
-		_toggle_panel("bag")
-		await _wait(5)
-		_close_panel()
-		_equip("nvg", Items.make("nvg"))
-		_flip_nvg()
-		await _wait(40)
-		_flip_nvg()
-		for id in ["p9", "wasp", "ranger", "hammer", "breacher", "longshot", "lmg"]:
-			profile.guns[0] = Items.make(id)
-			_refresh_gun()
-			cooldown = 0.0
-			_fire()
-			await _wait(3)
-		if not bots.is_empty():
-			_kill(bots[0])
-		_damage(10.0)
-		await _wait(10)
-		_extract()
-		await _wait(30)
-	_die()
-	await _wait(30)
-	print("SMOKE OK")
-	get_tree().quit()
